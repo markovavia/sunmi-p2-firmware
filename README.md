@@ -69,6 +69,29 @@ Python, драйвер UsbDk, mtkclient и adb скрипт поставит с�
 & $py $mtk w tee1,tee2,md1img,md1dsp tee1.bin,tee2.bin,md1img.bin,md1dsp.bin
 ```
 
+## Взять отдельный раздел
+
+Каждый раздел лежит в [Releases](../../releases) отдельным архивом (`lk.bin.gz`, `tee1.bin.gz`, `system.bin.gz` …),
+так что можно восстановить только тот, что утерян, не прошивая всё. Удобнее — скриптом: он скачает только нужный файл,
+сверит контрольную сумму и запишет его.
+
+```bash
+powershell -ExecutionPolicy Bypass -File scripts\write-partition.ps1 -List
+```
+```bash
+powershell -ExecutionPolicy Bypass -File scripts\write-partition.ps1 -Partition lk,lk2
+```
+
+- **`proinfo`** (серийный номер) — из шаблона: серийник напечатан на наклейке под батареей.
+  ```bash
+  powershell -ExecutionPolicy Bypass -File scripts\write-partition.ps1 -Partition proinfo -Serial PB12345A67890
+  ```
+- **`nvram`, `nvdata`, `nvcfg`, `protect1/2`, `persist` и другие личные** — только из **своего** файла (`-File`),
+  например из резервной копии `backups\<дата>\parts\`. В релизе их нет: там IMEI, MAC-адреса и калибровка конкретного
+  аппарата. Чужой IMEI — это дубль, который сеть может заблокировать, а во многих странах подмена IMEI запрещена.
+- `-DownloadOnly` — только скачать файл в `work\single\`, ничего не записывая. Готовые команды для ручной записи —
+  в `work\manual-partition-commands.txt`.
+
 ## Личные данные и резервная копия
 
 В разделах `proinfo`, `nvram`, `nvdata`, `nvcfg`, `protect1/2`, `sec1`, `seccfg` лежат **серийный номер, IMEI

@@ -7,6 +7,8 @@
   boot-info  BOOT                       — проверить ядро: есть ли Magisk и /adb_keys
   scan       STRINGS_FILE FILE...        — искать личные строки в образах (код 3, если нашлось)
   serial     PROINFO                     — серийный номер из proinfo
+  proinfo-template PROINFO OUT           — шаблон proinfo без серийника (13 байт в начале обнулены)
+  proinfo-serial   PROINFO OUT SERIAL    — вписать серийник (с наклейки под батареей) в proinfo/шаблон
   pack       SRC_DIR OUT_DIR             — gzip каждого .bin/.img + manifest.json c SHA-256
   unpack     MANIFEST GZ_DIR OUT_DIR     — распаковать и проверить SHA-256
 """
@@ -176,6 +178,43 @@ def serial(path):
     return sorted(set(x.decode() for x in m))
 
 
+# ---------------- proinfo: серийник ----------------
+SERIAL_RE = re.compile(rb'^[PV]B[0-9A-Z]{11}$')
+PROINFO_SIZE = 3 * 1024 * 1024
+
+
+def _check_proinfo(d):
+    if len(d) != PROINFO_SIZE or b'B1691_' not in d:
+        raise SystemExit('это не proinfo Sunmi P2 (нужен файл раздела 3 МБ с меткой прошивки B1691_)')
+
+
+def proinfo_template(src, out):
+    d = bytearray(open(src, 'rb').read())
+    _check_proinfo(d)
+    cur = bytes(d[:13])
+    if not (SERIAL_RE.match(cur) or cur == b'\0' * 13):
+        raise SystemExit('в начале proinfo нет серийника вида PB/VB + 11 символов — это не proinfo P2?')
+    d[:13] = b'\0' * 13
+    if re.search(rb'(?<![A-Z0-9])[PV]B[0-9A-Z]{11}(?![A-Z0-9])', bytes(d)):
+        raise SystemExit('в proinfo есть ещё одна копия серийника — шаблон не сделан')
+    open(out, 'wb').write(bytes(d))
+    return {'template': out, 'removed': cur.decode('latin1')}
+
+
+def proinfo_serial(src, out, serial):
+    sb = serial.strip().upper().encode('ascii')
+    if not SERIAL_RE.match(sb):
+        raise SystemExit('серийник должен быть вида PB + 11 букв/цифр (13 символов), например PB12345A67890')
+    d = bytearray(open(src, 'rb').read())
+    _check_proinfo(d)
+    cur = bytes(d[:13])
+    if not (SERIAL_RE.match(cur) or cur == b'\0' * 13):
+        raise SystemExit('в начале файла нет места под серийник — это не proinfo P2 и не шаблон')
+    d[:13] = sb
+    open(out, 'wb').write(bytes(d))
+    return {'proinfo': out, 'serial': sb.decode()}
+
+
 # ---------------- упаковка релиза ----------------
 def sha256_file(path):
     h = hashlib.sha256()
@@ -193,7 +232,7 @@ def pack(src, out):
         if not os.path.isfile(p) or not re.search(r'\.(bin|img)$', name):
             continue
         gz = os.path.join(out, name + '.gz')
-        with open(p, 'rb') as fi, gzip.open(gz, 'wb', 6) as fo:
+        with open(p, 'rb') as fi, open(gz, 'wb') as raw, gzip.GzipFile(filename='', mode='wb', compresslevel=6, fileobj=raw, mtime=0) as fo:
             for c in iter(lambda: fi.read(8 << 20), b''):
                 fo.write(c)
         files.append({'file': name, 'bytes': os.path.getsize(p), 'sha256': sha256_file(p),
@@ -237,6 +276,10 @@ def main(a):
         return scan(a[1], a[2:])
     elif c == 'serial':
         print('\n'.join(serial(a[1])))
+    elif c == 'proinfo-template':
+        print(json.dumps(proinfo_template(a[1], a[2]), ensure_ascii=False))
+    elif c == 'proinfo-serial':
+        print(json.dumps(proinfo_serial(a[1], a[2], a[3]), ensure_ascii=False))
     elif c == 'pack':
         files = pack(a[1], a[2])
         json.dump({'files': files}, open(os.path.join(a[2], 'files.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)

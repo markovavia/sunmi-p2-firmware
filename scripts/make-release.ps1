@@ -39,6 +39,8 @@ if (-not $DumpName) {
     )
     Write-ManualCommands $steps $dump (Join-Path $Work 'manual-dump-commands.txt') 'Слепок эталонного Sunmi P2 — те же шаги, что делает make-release.ps1 -Mode Manual' $DramPreloader
     Invoke-MtkSteps $steps $dump 'dump' $Mode @() $DramPreloader
+} elseif (Test-Path $DumpName) {
+    $dump = (Resolve-Path $DumpName).Path        # полный путь, например source\device-dump-20261226
 } else {
     $dump = Join-Path $Work $DumpName
 }
@@ -86,6 +88,8 @@ if ($unknown.Count) { Fail "неизвестные разделы: $($unknown -j
 Copy-Item (Join-Path $dump 'pgpt.bin') (Join-Path $stage 'pgpt.bin')
 $sg = (Tool @('gpt-backup', (Join-Path $stage 'pgpt.bin'), (Join-Path $stage 'sgpt.bin'))) | ConvertFrom-Json
 Copy-Item (Join-Path $dump 'preloader.bin') (Join-Path $stage 'preloader.bin')
+# шаблон proinfo без серийника: для тех, у кого раздел утерян (серийник вписывается с наклейки)
+Tool @('proinfo-template', (Join-Path $parts 'proinfo.bin'), (Join-Path $stage 'proinfo_template.bin')) | Out-Null
 
 # ---------- 3. Проверка на личные данные ----------
 Step 'Ищу в образах личные данные'

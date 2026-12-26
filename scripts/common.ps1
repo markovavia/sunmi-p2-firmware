@@ -192,21 +192,24 @@ function Get-ReleaseFile([string]$name) {
     return $dst
 }
 
-# Preloader из релиза — файл настроек памяти для mtkclient (на аппарат не пишется).
-# Без него подключение к P2 зависает на «Jumping to stage 2». Скачивается только он (~70 КБ) и сверяется по SHA-256.
-function Get-ReleasePreloader {
-    $out = Join-Path $ReleaseDir 'preloader.bin'
+# Скачивает из релиза ОДИН файл образа (только его архив), распаковывает и сверяет SHA-256.
+function Get-ReleaseImage([string]$file) {
+    $out = Join-Path $ReleaseDir $file
     $m = Get-Content (Get-ReleaseFile $Config.release.manifest) -Raw -Encoding UTF8 | ConvertFrom-Json
-    $f = $m.files | Where-Object { $_.file -eq 'preloader.bin' } | Select-Object -First 1
-    if (-not $f) { Fail 'в релизе нет preloader.bin' }
-    if ((Test-Path $out) -and ((Get-Sha256 $out) -eq $f.sha256)) { return $out }
+    $f = $m.files | Where-Object { $_.file -eq $file } | Select-Object -First 1
+    if (-not $f) { Fail "в релизе $($Config.release.tag) нет файла $file" }
+    if ((Test-Path $out) -and ((Get-Item $out).Length -eq [int64]$f.bytes) -and ((Get-Sha256 $out) -eq $f.sha256)) { return $out }
     $gz = Get-ReleaseFile $f.gz
-    if ((Get-Sha256 $gz) -ne $f.gz_sha256) { Remove-Item $gz; Fail 'архив preloader повреждён, запустите ещё раз' }
+    if ((Get-Sha256 $gz) -ne $f.gz_sha256) { Remove-Item $gz; Fail "архив $($f.gz) повреждён, запустите ещё раз" }
     $in = [IO.File]::OpenRead($gz); $z = New-Object IO.Compression.GZipStream($in, [IO.Compression.CompressionMode]::Decompress)
     $o = [IO.File]::Create($out); try { $z.CopyTo($o) } finally { $o.Close(); $z.Close(); $in.Close() }
-    if ((Get-Sha256 $out) -ne $f.sha256) { Fail 'preloader после распаковки не совпал по контрольной сумме' }
+    if ((Get-Sha256 $out) -ne $f.sha256) { Fail "$file после распаковки не совпал по контрольной сумме" }
     return $out
 }
+
+# Preloader из релиза — файл настроек памяти для mtkclient (на аппарат не пишется).
+# Без него подключение к P2 зависает на «Jumping to stage 2». Скачивается только он (~70 КБ).
+function Get-ReleasePreloader { return (Get-ReleaseImage 'preloader.bin') }
 
 function Invoke-Adb([string[]]$adbArgs) {
     & $AdbExe @adbArgs
