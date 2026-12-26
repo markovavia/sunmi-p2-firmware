@@ -5,17 +5,21 @@
 #  - из ядра убирается ADB-ключ этого компьютера (при прошивке вставится ключ того, кто шьёт);
 #  - все образы проверяются на личные строки из work\personal_strings.txt.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\make-release.ps1 -BlankCache <cache.img> -BlankUserdata <userdata.img> [-Upload]
+#   powershell -ExecutionPolicy Bypass -File scripts\make-release.ps1 [-BlankCache <cache.img> -BlankUserdata <userdata.img>] [-Upload]
 
 param(
-    [Parameter(Mandatory = $true)][string]$BlankCache,
-    [Parameter(Mandatory = $true)][string]$BlankUserdata,
+    [string]$BlankCache = '',      # по умолчанию source\ton\cache_384.img, если есть
+    [string]$BlankUserdata = '',   # по умолчанию source\ton\userdata_ext4.img, если есть
     [string]$DumpName = '',        # уже снятый слепок в work\ (повторная сборка без аппарата)
     [switch]$Upload
 )
 
 . "$PSScriptRoot\common.ps1"
 $P2 = Join-Path $Tools 'p2tool.py'
+$src = Join-Path $Root 'source\ton'
+if (-not $BlankCache)    { $BlankCache    = Join-Path $src 'cache_384.img' }
+if (-not $BlankUserdata) { $BlankUserdata = Join-Path $src 'userdata_ext4.img' }
+foreach ($f in @($BlankCache, $BlankUserdata)) { if (-not (Test-Path $f)) { Fail "нет пустого образа $f — укажите -BlankCache и -BlankUserdata" } }
 function Tool([string[]]$a) { $o = & $VenvPy $P2 @a; if ($LASTEXITCODE -ne 0) { Fail "p2tool $($a[0]) завершился с кодом $LASTEXITCODE" }; return $o }
 
 # ---------- 1. Слепок ----------

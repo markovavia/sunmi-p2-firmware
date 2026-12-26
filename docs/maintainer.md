@@ -16,10 +16,11 @@ powershell -ExecutionPolicy Bypass -File scripts\prepare.ps1
 ## 2. Слепок и сборка
 
 Нужны пустые образы `cache` и `userdata` под размер разделов (ext4 для Android 7: без `64bit` и `metadata_csum`).
-Подключите эталонный аппарат в BROM:
+По умолчанию скрипт берёт их из `source\ton\cache_384.img` и `source\ton\userdata_ext4.img` (локальная папка, в git не входит);
+другие пути можно указать параметрами `-BlankCache` и `-BlankUserdata`. Подключите эталонный аппарат в BROM:
 
 ```bash
-powershell -ExecutionPolicy Bypass -File scripts\make-release.ps1 -BlankCache <путь\cache.img> -BlankUserdata <путь\userdata.img>
+powershell -ExecutionPolicy Bypass -File scripts\make-release.ps1
 ```
 
 Скрипт:
@@ -38,7 +39,7 @@ powershell -ExecutionPolicy Bypass -File scripts\make-release.ps1 -BlankCache <�
 Затем:
 
 ```bash
-powershell -ExecutionPolicy Bypass -File scripts\make-release.ps1 -BlankCache <...> -BlankUserdata <...> -DumpName dump-<дата> -Upload
+powershell -ExecutionPolicy Bypass -File scripts\make-release.ps1 -DumpName dump-<дата> -Upload
 ```
 
 GitHub Releases принимает файлы до 2 ГБ; скрипт остановится, если какой-то архив больше.
