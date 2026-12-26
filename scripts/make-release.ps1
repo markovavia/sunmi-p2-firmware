@@ -68,6 +68,10 @@ foreach ($p in $layout.partitions) {
             $bi = (Tool @('boot-info', (Join-Path $stage 'boot.bin'))) | ConvertFrom-Json
             if (-not $bi.magisk) { Fail 'в ядре с аппарата нет Magisk — это не тот аппарат или не та сборка' }
             if ($bi.adb_keys) { Fail 'не удалось убрать ADB-ключ из ядра' }
+            # вариант установки без root собирается из этого ядра (flash.ps1 -NoRoot): проверить, что получится
+            $nr = Join-Path $env:TEMP 'p2_boot_noroot_check.bin'
+            Tool @('boot-unroot', (Join-Path $stage 'boot.bin'), $nr) | Out-Null
+            Remove-Item $nr -Force
         } else {
             Copy-Item $src (Join-Path $stage "$n.bin")
         }

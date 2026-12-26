@@ -35,11 +35,12 @@
     "platform_tools": { "url": "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" }
   },
 
+  "_apps_comment": "option: root — только с ядром Magisk (не ставится при -NoRoot); aurora — не ставится при -NoAurora.",
   "apps": [
-    { "name": "Magisk 30.7 (приложение root; ядро уже с Magisk)", "package": "com.topjohnwu.magisk",
+    { "name": "Magisk 30.7 (приложение root; ядро уже с Magisk)", "package": "com.topjohnwu.magisk", "option": "root",
       "url": "https://github.com/topjohnwu/Magisk/releases/download/v30.7/Magisk-v30.7.apk",
       "sha256": "e0d32d2123532860f97123d927b1bb86c4e08e6fd8a48bfc6b5bee0afae9ebd5" },
-    { "name": "Aurora Store (установка любых приложений)", "package": "com.aurora.store",
+    { "name": "Aurora Store (установка любых приложений)", "package": "com.aurora.store", "option": "aurora",
       "url": "https://f-droid.org/repo/com.aurora.store_76.apk",
       "sha256": "fd9c75d90d0f4a7c132b9b4a5a2cf1992a45e03b8d8ff988b7dcfbc0db2c4d11" }
   ],

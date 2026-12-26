@@ -5,6 +5,7 @@
   gpt-backup PGPT OUT                    — собрать резервную (вторичную) GPT из первичной
   boot-key   inject|strip BOOT OUT [KEY] — добавить/убрать /adb_keys в ramdisk ядра (Android boot v0/v1)
   boot-info  BOOT                       — проверить ядро: есть ли Magisk и /adb_keys
+  boot-unroot BOOT OUT                   — ядро без root: убрать Magisk по его копии .backup, заводские ro.secure/ro.adb.secure
   scan       STRINGS_FILE FILE...        — искать личные строки в образах (код 3, если нашлось)
   serial     PROINFO                     — серийный номер из proinfo
   proinfo-template PROINFO OUT           — шаблон proinfo без серийника (13 байт в начале обнулены)
@@ -98,15 +99,10 @@ def _newc(name, data, mode, ino):
     return b + b'\0' * ((4 - len(b) % 4) % 4)
 
 
-def boot_key(mode, src, out, keyfile=None):
-    d = open(src, 'rb').read()
+def _boot_write(d, ents, out):
+    """Собрать boot image заново с новым ramdisk (ядро и заголовок — от исходного)."""
     ps, kern, rd, second, ss = _boot_split(d)
-    ents = [e for e in _cpio_entries(gzip.decompress(rd)) if e[0] != b'adb_keys']
-    body = b''.join(e[1] for e in ents)
-    if mode == 'inject':
-        key = open(keyfile, 'rb').read().strip() + b'\n'
-        body += _newc(b'adb_keys', key, 0o100644, 0x7fff0001)
-    body += _newc(b'TRAILER!!!', b'', 0, 0)
+    body = b''.join(e[1] for e in ents) + _newc(b'TRAILER!!!', b'', 0, 0)
     body += b'\0' * ((512 - len(body) % 512) % 512)
     nrd = gzip.compress(body, 9, mtime=0)
     pad = lambda b: b + b'\0' * ((ps - len(b) % ps) % ps)
@@ -118,7 +114,76 @@ def boot_key(mode, src, out, keyfile=None):
     hdr[576:608] = sha.digest().ljust(32, b'\0')
     img = bytes(hdr) + pad(kern) + pad(nrd) + (pad(second) if ss else b'')
     open(out, 'wb').write(img)
+
+
+def _cpio_data(raw):
+    nsz, fsz = int(raw[94:102], 16), int(raw[54:62], 16)
+    o = (110 + nsz + 3) & ~3
+    return raw[o:o + fsz], int(raw[14:22], 16)
+
+
+def boot_key(mode, src, out, keyfile=None):
+    d = open(src, 'rb').read()
+    _, _, rd, _, _ = _boot_split(d)
+    ents = [e for e in _cpio_entries(gzip.decompress(rd)) if e[0] != b'adb_keys']
+    if mode == 'inject':
+        key = open(keyfile, 'rb').read().strip() + b'\n'
+        ents.append((b'adb_keys', _newc(b'adb_keys', key, 0o100644, 0x7fff0001)))
+    _boot_write(d, ents, out)
     return boot_info(out)
+
+
+# заводские значения из стоковых ядер P2 (оригинальный дамп аппарата и «ton»);
+# ядро p2UNLOCK их ослабляет: adb работает от root без подтверждения
+STOCK_PROPS = {b'ro.adb.secure': b'1', b'ro.secure': b'1', b'security.perf_harden': b'1',
+               b'ro.allow.mock.location': b'0', b'ro.debuggable': b'0'}
+
+
+def boot_unroot(src, out):
+    """Убрать Magisk по его собственной копии (.backup) и вернуть заводские настройки безопасности.
+    Ядро (kernel) не меняется — меняется только ramdisk."""
+    import lzma
+    d = open(src, 'rb').read()
+    _, _, rd, _, _ = _boot_split(d)
+    ents = _cpio_entries(gzip.decompress(rd))
+    names = {e[0]: e[1] for e in ents}
+    if b'.backup/.magisk' not in names:
+        raise SystemExit('в ядре нет копии Magisk (.backup/.magisk): убрать root этим способом нельзя')
+    rm = set(_cpio_data(names.get(b'.backup/.rmlist', b''))[0].split(b'\0')) if b'.backup/.rmlist' in names else set()
+    rm.discard(b'')
+    restore = {}
+    for n, raw in ents:
+        if n.startswith(b'.backup/') and n not in (b'.backup/.magisk', b'.backup/.rmlist'):
+            data, mode = _cpio_data(raw)
+            orig = n[len(b'.backup/'):]
+            if orig.endswith(b'.xz'):
+                data, orig = lzma.decompress(data), orig[:-3]
+            restore[orig] = (data, mode)
+    res, ino = [], 0x7ffe0000
+    for n, raw in ents:
+        if n == b'.backup' or n.startswith(b'.backup/') or n in rm:
+            continue
+        if n in restore:
+            data, mode = restore.pop(n)
+            ino += 1
+            raw = _newc(n, data, mode, ino)
+        elif n == b'default.prop':
+            data, mode = _cpio_data(raw)
+            lines = []
+            for ln in data.split(b'\n'):
+                k = ln.split(b'=', 1)[0]
+                lines.append(k + b'=' + STOCK_PROPS[k] if k in STOCK_PROPS else ln)
+            ino += 1
+            raw = _newc(n, b'\n'.join(lines), mode, ino)
+        res.append((n, raw))
+    for n, (data, mode) in restore.items():   # файл был удалён Magisk — вернуть
+        ino += 1
+        res.append((n, _newc(n, data, mode, ino)))
+    _boot_write(d, res, out)
+    info = boot_info(out)
+    if info['magisk'] or any(e[0].startswith(b'overlay.d') for e in res):
+        raise SystemExit('после очистки в ramdisk остались файлы Magisk')
+    return info
 
 
 def boot_info(path):
@@ -270,6 +335,8 @@ def main(a):
         print(json.dumps(gpt_backup(a[1], a[2])))
     elif c == 'boot-key':
         print(json.dumps(boot_key(a[1], a[2], a[3], a[4] if len(a) > 4 else None)))
+    elif c == 'boot-unroot':
+        print(json.dumps(boot_unroot(a[1], a[2])))
     elif c == 'boot-info':
         print(json.dumps(boot_info(a[1])))
     elif c == 'scan':

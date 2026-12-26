@@ -6,7 +6,8 @@ param(
     [string]$Mode = 'Auto',        # Auto — всё за один вход в BROM; Manual — по шагам, каждый шаг отдельным входом
     [string]$BackupName = '',      # папка в backups\, по умолчанию — последняя
     [switch]$WritePreloader,       # записать preloader из релиза (только для «мёртвого» аппарата без preloader)
-    [switch]$NoUnlock              # не разблокировать загрузчик (seccfg)
+    [switch]$NoUnlock,             # не разблокировать загрузчик (seccfg)
+    [switch]$NoRoot                # ядро без root: Magisk убирается, заводские настройки безопасности adb
 )
 
 . "$PSScriptRoot\common.ps1"
@@ -43,7 +44,13 @@ Step 'Добавляю в ядро ADB-ключ этого компьютера 
 & $AdbExe start-server *> $null
 $key = Join-Path $env:USERPROFILE '.android\adbkey.pub'
 if (-not (Test-Path $key)) { Fail "не найден $key — запустите scripts\prepare.ps1" }
-Tool @('boot-key', 'inject', (Join-Path $Images 'boot.bin'), (Join-Path $Images 'boot_pc.bin'), $key) | Out-Null
+$bootSrc = Join-Path $Images 'boot.bin'
+if ($NoRoot) {
+    Say '  вариант без root: убираю Magisk из ядра (по его собственной копии заводских файлов)'
+    $bootSrc = Join-Path $Images 'boot_noroot.bin'
+    Tool @('boot-unroot', (Join-Path $Images 'boot.bin'), $bootSrc) | Out-Null
+}
+Tool @('boot-key', 'inject', $bootSrc, (Join-Path $Images 'boot_pc.bin'), $key) | Out-Null
 
 # ---------- 4. Личные разделы из копии ----------
 $layout = (Tool @('gpt-list', (Join-Path $Images 'pgpt.bin'))) -join "`n" | ConvertFrom-Json
@@ -78,7 +85,8 @@ foreach ($g in $groups) {
 }
 $rest = @($gen | Where-Object { $used -notcontains $_ })
 if ($rest.Count) { $steps += @{ title = 'Прочие разделы'; cmd = "w $($rest -join ',') $(Files $rest)" } }
-$steps += @{ title = 'Ядро с root и ADB-ключом этого компьютера'; cmd = 'w boot boot_pc.bin' }
+$bootTitle = if ($NoRoot) { 'Ядро без root, с ADB-ключом этого компьютера' } else { 'Ядро с root (Magisk) и ADB-ключом этого компьютера' }
+$steps += @{ title = $bootTitle; cmd = 'w boot boot_pc.bin' }
 $steps += @{ title = 'Пустые cache и userdata (userdata 3,7 ГБ — несколько минут)'; cmd = "w $($m.blank -join ',') $(Files $m.blank '.img')" }
 if ($restore.Count) {
     $pre = @('# файлы из вашей резервной копии (скрипт копирует их сам; при ручном запуске — эти строки):')

@@ -17,7 +17,7 @@
 | `tee1`, `tee2`, `md1img`, `md1dsp` | generic | дамп P2 «ton». С версиями от V2 Android уходил в циклическую перезагрузку |
 | `gz1`, `gz2`, `boot_para` | generic | дамп P2 «ton» |
 | `loader_ext1/2`, `spmfw`, `mcupmfw` | generic | сток Sunmi V2 |
-| `boot` | generic | ядро P2 (B1691) от Egor, пропатчено Magisk 30.7. ADB-ключ автора из релиза убран; при прошивке вставляется ключ вашего компьютера |
+| `boot` | generic | ядро P2 (B1691) от Egor, пропатчено Magisk 30.7. ADB-ключ автора из релиза убран; при прошивке вставляется ключ вашего компьютера. Вариант без root (`-NoRoot`) скрипт собирает из него сам: Magisk убирается по его копии `.backup` (возвращается заводской `init`), заводские `ro.secure=1`, `ro.adb.secure=1`, `ro.debuggable=0` |
 | `recovery` | generic | recovery от Egor (p2UNLOCK), обрезанный под раздел 60 МБ |
 | `system` | generic | система P2 (Egor / «desbloqueio» — по содержимому одинаковы); отличается от исходных только суперблоком ext4 (отметки монтирования) |
 | `sunmi` | generic | раздел Sunmi из пакета «SUNMI P2 desbloqueio»; на аппарате изменились только журнал ext4 и метки SELinux — данных пользователя нет |

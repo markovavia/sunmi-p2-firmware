@@ -6,6 +6,7 @@
 #   write-partition.ps1 -Partition proinfo -Serial PB12345A67890  — proinfo из шаблона + серийник с наклейки
 #   write-partition.ps1 -Partition nvdata -File D:\backup\nvdata.bin — личный раздел из своего файла
 #   write-partition.ps1 -Partition system -DownloadOnly        — только скачать файл, ничего не писать
+#   write-partition.ps1 -Partition boot -NoRoot                — ядро без root (Magisk убран, заводские настройки adb)
 
 param(
     [string]$Partition = '',
@@ -13,6 +14,7 @@ param(
     [string]$Serial = '',
     [switch]$List,
     [switch]$DownloadOnly,
+    [switch]$NoRoot,
     [ValidateSet('Auto', 'Manual')]
     [string]$Mode = 'Auto'
 )
@@ -36,6 +38,7 @@ if ($List -or -not $Partition) {
     }
     Say ''
     Say ('  Стираемые (файл не нужен): ' + ($cls.erase -join ', '))
+    Say '  boot: из релиза — с root (Magisk); с ключом -NoRoot — без root'
     Say '  proinfo: шаблон proinfo_template.bin + ваш серийник с наклейки под батареей (-Serial PB...)' Yellow
     Say ('  Личные, только из ВАШЕГО файла (-File): ' + (($cls.personal | Where-Object { $_ -ne 'proinfo' }) -join ', ')) Yellow
     Say '  Их нет в релизе: в них IMEI, MAC и калибровка конкретного аппарата. Чужой IMEI — это дубль, который сеть' Yellow
@@ -84,6 +87,11 @@ foreach ($n in $names) {
             if ($cls.personal -contains $n) { Fail "$n — личный раздел, его нет в релизе. Укажите свой файл: -File <путь> (например из backups\<дата>\parts\$n.bin)" }
             $ext = if ($m.blank -contains $n) { '.img' } else { '.bin' }
             if (-not $inRelease["$n$ext"]) { Fail "раздела $n нет в релизе. Список: write-partition.ps1 -List" }
+            if ($n -eq 'boot' -and $NoRoot) {
+                & $VenvPy $P2 boot-unroot (Get-ReleaseImage 'boot.bin') (Join-Path $work1 'boot.bin') | Out-Null
+                if ($LASTEXITCODE -ne 0) { Fail 'не удалось убрать root из ядра' }
+                $steps += @{ title = 'boot без root (из релиза, Magisk убран)'; cmd = 'w boot boot.bin' }; break
+            }
             Copy-Item -Force (Get-ReleaseImage "$n$ext") (Join-Path $work1 "$n$ext")
             $steps += @{ title = "$n из релиза"; cmd = "w $n $n$ext" }
         }
