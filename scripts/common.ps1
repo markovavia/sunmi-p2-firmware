@@ -64,15 +64,28 @@ $MtkErrorPattern = '(?im)^.*(Failed to|Error: Couldn|Traceback|doesn''t exist|Yo
 
 # Автоматический режим: все команды в ОДНОМ подключении (multi), один вход в BROM.
 # Имена файлов в командах — без пробелов: mtkclient запускается из папки $cwd.
-function Invoke-Mtk([string[]]$commands, [string]$cwd, [string]$logName) {
+# Файл preloader для настройки памяти (DRAM). На аппарат НЕ пишется — mtkclient берёт из него только
+# параметры памяти. Без него на P2 подключение зависает на «Jumping to stage 2».
+# Копируется в рабочую папку под именем без пробелов.
+function Get-PreloaderArgs([string]$preloader, [string]$cwd) {
+    if (-not $preloader) { return @() }
+    if (-not (Test-Path $preloader)) { Fail "нет файла preloader для настройки памяти: $preloader" }
+    $dst = Join-Path $cwd 'dram_preloader.bin'
+    if ((Resolve-Path $preloader).Path -ne $dst) { Copy-Item -Force $preloader $dst }
+    return @('--preloader', 'dram_preloader.bin')
+}
+
+function Invoke-Mtk([string[]]$commands, [string]$cwd, [string]$logName, [string]$preloader = '') {
     if (-not (Test-Path $VenvPy)) { Fail 'mtkclient не установлен. Сначала запустите scripts\prepare.ps1' }
     foreach ($c in $commands) { if ($c -match ';') { Fail "в команде не должно быть ';': $c" } }
     $joined = ($commands -join ';')
     $log = Join-Path $Work "$logName.log"
+    $pl = Get-PreloaderArgs $preloader $cwd
     Show-BromHint
     Push-Location $cwd
     try {
-        & $VenvPy (Join-Path $MtkDir 'mtk.py') multi $joined 2>&1 | Tee-Object -FilePath $log
+        # --preloader ставится ДО multi: так он действует на всё подключение
+        & $VenvPy (Join-Path $MtkDir 'mtk.py') @pl multi $joined 2>&1 | Tee-Object -FilePath $log
     } finally { Pop-Location }
     $text = Get-Content $log -Raw -Encoding UTF8
     if ($text -match $MtkErrorPattern) {
@@ -83,9 +96,11 @@ function Invoke-Mtk([string[]]$commands, [string]$cwd, [string]$logName) {
 
 # Ручной режим: одна команда = одно подключение (как при восстановлении).
 # При ошибке можно повторить шаг, пропустить его или прервать прошивку.
-function Invoke-MtkOne([string]$command, [string]$title, [string]$cwd, [string]$logName) {
+function Invoke-MtkOne([string]$command, [string]$title, [string]$cwd, [string]$logName, [string]$preloader = '') {
     if (-not (Test-Path $VenvPy)) { Fail 'mtkclient не установлен. Сначала запустите scripts\prepare.ps1' }
     $log = Join-Path $Work "$logName.log"
+    $pl = Get-PreloaderArgs $preloader $cwd
+    if ($pl.Count -and $command -notmatch '--preloader') { $command = "$command $($pl -join ' ')" }
     while ($true) {
         Say ''
         Say "  $title" Cyan
@@ -109,25 +124,26 @@ function Invoke-MtkOne([string]$command, [string]$title, [string]$cwd, [string]$
 }
 
 # Выполняет список шагов @{title; cmd} в выбранном режиме.
-function Invoke-MtkSteps($steps, [string]$cwd, [string]$logName, [string]$mode, [string[]]$autoTail = @()) {
+function Invoke-MtkSteps($steps, [string]$cwd, [string]$logName, [string]$mode, [string[]]$autoTail = @(), [string]$preloader = '') {
     if ($mode -eq 'Manual') {
         $log = Join-Path $Work "$logName.log"
         Set-Content $log '' -Encoding UTF8
         $n = 0
         foreach ($s in $steps) {
             $n++
-            Invoke-MtkOne $s.cmd ("Шаг $n из $($steps.Count): $($s.title)") $cwd $logName
+            Invoke-MtkOne $s.cmd ("Шаг $n из $($steps.Count): $($s.title)") $cwd $logName $preloader
         }
         return
     }
     $cmds = @($steps | ForEach-Object { $_.cmd }) + $autoTail
-    Invoke-Mtk $cmds $cwd $logName | Out-Null
+    Invoke-Mtk $cmds $cwd $logName $preloader | Out-Null
 }
 
 # Сохраняет шаги в виде команд PowerShell того же формата, что при восстановлении,
 # чтобы их можно было выполнить полностью вручную, по одной.
-function Write-ManualCommands($steps, [string]$cwd, [string]$path, [string]$header) {
+function Write-ManualCommands($steps, [string]$cwd, [string]$path, [string]$header, [string]$preloader = '') {
     $py = $VenvPy; $mtk = Join-Path $MtkDir 'mtk.py'
+    if ($preloader) { Get-PreloaderArgs $preloader $cwd | Out-Null }   # dram_preloader.bin сразу рядом с образами
     $lines = @(
         "# $header",
         '# Каждая команда — отдельный вход в BROM: выньте батарею, зажмите функциональную клавишу, подключите USB.',
@@ -140,7 +156,8 @@ function Write-ManualCommands($steps, [string]$cwd, [string]$path, [string]$head
     foreach ($s in $steps) {
         $n++; $lines += "# $n. $($s.title)"
         if ($s.pre) { $lines += $s.pre }          # подготовка файлов для этого шага (если нужна)
-        $lines += "& `$py `$mtk $($s.cmd)"; $lines += ''
+        $tail = ''; if ($preloader -and $s.cmd -notmatch '--preloader') { $tail = ' --preloader dram_preloader.bin' }
+        $lines += "& `$py `$mtk $($s.cmd)$tail"; $lines += ''
     }
     Set-Content $path $lines -Encoding UTF8
 }
@@ -151,6 +168,44 @@ function Get-FlashSize([string]$cwd) {
     if (-not (Test-Path $state)) { return $null }
     $j = Get-Content $state -Raw | ConvertFrom-Json
     return [int64]$j.flashsize
+}
+
+# ---------- файлы релиза ----------
+$ReleaseDir = Join-Path $Work "release-$($Config.release.tag)"
+
+# Скачивает файл релиза (gh — для приватного репозитория, иначе по прямой ссылке).
+function Get-ReleaseFile([string]$name) {
+    New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
+    $dst = Join-Path $ReleaseDir $name
+    if (Test-Path $dst) { return $dst }
+    $rel = $Config.release
+    if (Get-Command gh -ErrorAction SilentlyContinue) {
+        & gh release download $rel.tag --repo $rel.repo --pattern $name --dir $ReleaseDir --clobber 2>$null
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $dst)) { return $dst }
+    }
+    $url = "https://github.com/$($rel.repo)/releases/download/$($rel.tag)/$name"
+    Say "  скачиваю $url"
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -Uri $url -OutFile "$dst.part" -UseBasicParsing
+    Move-Item -Force "$dst.part" $dst
+    return $dst
+}
+
+# Preloader из релиза — файл настроек памяти для mtkclient (на аппарат не пишется).
+# Без него подключение к P2 зависает на «Jumping to stage 2». Скачивается только он (~70 КБ) и сверяется по SHA-256.
+function Get-ReleasePreloader {
+    $out = Join-Path $ReleaseDir 'preloader.bin'
+    $m = Get-Content (Get-ReleaseFile $Config.release.manifest) -Raw -Encoding UTF8 | ConvertFrom-Json
+    $f = $m.files | Where-Object { $_.file -eq 'preloader.bin' } | Select-Object -First 1
+    if (-not $f) { Fail 'в релизе нет preloader.bin' }
+    if ((Test-Path $out) -and ((Get-Sha256 $out) -eq $f.sha256)) { return $out }
+    $gz = Get-ReleaseFile $f.gz
+    if ((Get-Sha256 $gz) -ne $f.gz_sha256) { Remove-Item $gz; Fail 'архив preloader повреждён, запустите ещё раз' }
+    $in = [IO.File]::OpenRead($gz); $z = New-Object IO.Compression.GZipStream($in, [IO.Compression.CompressionMode]::Decompress)
+    $o = [IO.File]::Create($out); try { $z.CopyTo($o) } finally { $o.Close(); $z.Close(); $in.Close() }
+    if ((Get-Sha256 $out) -ne $f.sha256) { Fail 'preloader после распаковки не совпал по контрольной сумме' }
+    return $out
 }
 
 function Invoke-Adb([string[]]$adbArgs) {

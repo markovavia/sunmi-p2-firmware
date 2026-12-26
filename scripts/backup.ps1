@@ -4,7 +4,8 @@
 
 param(
     [ValidateSet('Auto', 'Manual')]
-    [string]$Mode = 'Auto'         # Auto — один вход в BROM; Manual — три шага, каждый отдельным входом
+    [string]$Mode = 'Auto',        # Auto — один вход в BROM; Manual — три шага, каждый отдельным входом
+    [string]$DramPreloader = ''    # файл настроек памяти для mtkclient; по умолчанию — preloader из релиза
 )
 
 . "$PSScriptRoot\common.ps1"
@@ -13,14 +14,16 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $dir = Join-Path $Backups $stamp
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 
+if (-not $DramPreloader) { Step 'Скачиваю из релиза файл настроек памяти (preloader, ~70 КБ)'; $DramPreloader = Get-ReleasePreloader }
+
 Step "Резервная копия в $dir"
 $steps = @(
     @{ title = 'Все разделы, кроме system, userdata, cache и sunmi'; cmd = 'rl parts --skip system,userdata,cache,sunmi' },
     @{ title = 'Таблица разделов';                                  cmd = 'ro 0x0 0x8000 pgpt.bin' },
     @{ title = 'Preloader (boot1)';                                 cmd = 'ro 0x0 0x40000 preloader_boot1.bin --parttype boot1' }
 )
-Write-ManualCommands $steps $dir (Join-Path $Work 'manual-backup-commands.txt') 'Резервная копия Sunmi P2 — те же шаги, что делает backup.ps1 -Mode Manual'
-Invoke-MtkSteps $steps $dir 'backup' $Mode
+Write-ManualCommands $steps $dir (Join-Path $Work 'manual-backup-commands.txt') 'Резервная копия Sunmi P2 — те же шаги, что делает backup.ps1 -Mode Manual' $DramPreloader
+Invoke-MtkSteps $steps $dir 'backup' $Mode @() $DramPreloader
 
 $parts = Join-Path $dir 'parts'
 foreach ($need in @('proinfo.bin', 'nvram.bin', 'nvdata.bin')) {

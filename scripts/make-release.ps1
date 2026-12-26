@@ -13,6 +13,7 @@ param(
     [string]$DumpName = '',        # уже снятый слепок в work\ (повторная сборка без аппарата)
     [ValidateSet('Auto', 'Manual')]
     [string]$Mode = 'Auto',        # Auto — один вход в BROM; Manual — по шагам
+    [string]$DramPreloader = '',   # preloader для настройки памяти; по умолчанию source\v2-stock\preloader_v2.bin
     [switch]$Upload
 )
 
@@ -21,6 +22,7 @@ $P2 = Join-Path $Tools 'p2tool.py'
 $src = Join-Path $Root 'source\ton'
 if (-not $BlankCache)    { $BlankCache    = Join-Path $src 'cache_384.img' }
 if (-not $BlankUserdata) { $BlankUserdata = Join-Path $src 'userdata_ext4.img' }
+if (-not $DramPreloader) { $d = Join-Path $Root 'source\v2-stock\preloader_v2.bin'; if (Test-Path $d) { $DramPreloader = $d } }
 foreach ($f in @($BlankCache, $BlankUserdata)) { if (-not (Test-Path $f)) { Fail "нет пустого образа $f — укажите -BlankCache и -BlankUserdata" } }
 function Tool([string[]]$a) { $o = & $VenvPy $P2 @a; if ($LASTEXITCODE -ne 0) { Fail "p2tool $($a[0]) завершился с кодом $LASTEXITCODE" }; return $o }
 
@@ -35,8 +37,8 @@ if (-not $DumpName) {
         @{ title = 'Таблица разделов';                                 cmd = 'ro 0x0 0x8000 pgpt.bin' },
         @{ title = 'Preloader (boot1)';                                cmd = 'ro 0x0 0x40000 preloader.bin --parttype boot1' }
     )
-    Write-ManualCommands $steps $dump (Join-Path $Work 'manual-dump-commands.txt') 'Слепок эталонного Sunmi P2 — те же шаги, что делает make-release.ps1 -Mode Manual'
-    Invoke-MtkSteps $steps $dump 'dump' $Mode
+    Write-ManualCommands $steps $dump (Join-Path $Work 'manual-dump-commands.txt') 'Слепок эталонного Sunmi P2 — те же шаги, что делает make-release.ps1 -Mode Manual' $DramPreloader
+    Invoke-MtkSteps $steps $dump 'dump' $Mode @() $DramPreloader
 } else {
     $dump = Join-Path $Work $DumpName
 }

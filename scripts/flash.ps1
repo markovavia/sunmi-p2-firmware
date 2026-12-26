@@ -27,26 +27,11 @@ Say "  копия $BackupName, серийник $($info.serial), eMMC $($info.fl
 # ---------- 2. Образы релиза ----------
 Step 'Скачиваю образы прошивки из релиза'
 $rel = $Config.release
-$dl = Join-Path $Work "release-$($rel.tag)"
-New-Item -ItemType Directory -Force -Path $dl | Out-Null
+$dl = $ReleaseDir
 $manifestPath = Join-Path $dl $rel.manifest
-function Get-ReleaseFile([string]$name) {
-    $dst = Join-Path $dl $name
-    if (Test-Path $dst) { return }
-    if (Get-Command gh -ErrorAction SilentlyContinue) {
-        & gh release download $rel.tag --repo $rel.repo --pattern $name --dir $dl --clobber
-        if ($LASTEXITCODE -eq 0) { return }
-    }
-    $url = "https://github.com/$($rel.repo)/releases/download/$($rel.tag)/$name"
-    Say "  скачиваю $url"
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $ProgressPreference = 'SilentlyContinue'
-    Invoke-WebRequest -Uri $url -OutFile "$dst.part" -UseBasicParsing
-    Move-Item -Force "$dst.part" $dst
-}
-Get-ReleaseFile $rel.manifest
+Get-ReleaseFile $rel.manifest | Out-Null
 $m = Get-Content $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-foreach ($f in $m.files) { Get-ReleaseFile $f.gz }
+foreach ($f in $m.files) { Get-ReleaseFile $f.gz | Out-Null }
 Tool @('unpack', $manifestPath, $dl, $Images) | ForEach-Object { Say "  $_" }
 
 if ([int64]$info.flashsize -ne [int64]$m.flash_bytes) {
@@ -105,7 +90,8 @@ if ($erase.Count) { $steps += @{ title = "Стереть служебные: $($
 if ($Config.partitions.unlock_seccfg -and -not $NoUnlock) { $steps += @{ title = 'Разблокировка загрузчика под этот аппарат'; cmd = 'da seccfg unlock' } }
 
 $manualFile = Join-Path $Work 'manual-flash-commands.txt'
-Write-ManualCommands $steps $Images $manualFile 'Ручная прошивка Sunmi P2 — те же шаги, что делает flash.ps1 -Mode Manual'
+$dram = Join-Path $Images 'preloader.bin'   # настройки памяти для mtkclient (не пишется на аппарат)
+Write-ManualCommands $steps $Images $manualFile 'Ручная прошивка Sunmi P2 — те же шаги, что делает flash.ps1 -Mode Manual' $dram
 
 Say ''
 if ($Mode -eq 'Manual') {
@@ -131,7 +117,7 @@ if ($WritePreloader) {
 
 # ---------- 7. Прошивка ----------
 Step 'Прошиваю'
-Invoke-MtkSteps $steps $Images 'flash' $Mode @('reset')
+Invoke-MtkSteps $steps $Images 'flash' $Mode @('reset') $dram
 Remove-Item (Join-Path $Images 'my_*.bin') -Force -ErrorAction SilentlyContinue
 
 Say ''
