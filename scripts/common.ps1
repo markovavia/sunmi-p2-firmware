@@ -50,13 +50,7 @@ function Get-Verified([string]$url, [string]$dest, [string]$sha256) {
     Move-Item -Force $tmp $dest
 }
 
-# Запуск mtkclient. Все команды идут в ОДНОМ подключении (multi), чтобы не входить в BROM много раз.
-# Имена файлов в командах — без пробелов: mtkclient запускается из папки $cwd.
-function Invoke-Mtk([string[]]$commands, [string]$cwd, [string]$logName) {
-    if (-not (Test-Path $VenvPy)) { Fail 'mtkclient не установлен. Сначала запустите scripts\prepare.ps1' }
-    foreach ($c in $commands) { if ($c -match ';') { Fail "в команде не должно быть ';': $c" } }
-    $joined = ($commands -join ';')
-    $log = Join-Path $Work "$logName.log"
+function Show-BromHint {
     Say ''
     Say '  Подключите терминал в режиме BROM:' Yellow
     Say '   1) выньте батарею (или выключите аппарат);' Yellow
@@ -64,15 +58,91 @@ function Invoke-Mtk([string[]]$commands, [string]$cwd, [string]$logName) {
     Say '   3) не отпуская её, подключите USB-кабель к компьютеру;' Yellow
     Say '   4) отпустите клавишу, когда появится "Port - Device detected".' Yellow
     Say ''
+}
+
+$MtkErrorPattern = '(?im)^.*(Failed to|Error: Couldn|Traceback|doesn''t exist|You need to give).*$'
+
+# Автоматический режим: все команды в ОДНОМ подключении (multi), один вход в BROM.
+# Имена файлов в командах — без пробелов: mtkclient запускается из папки $cwd.
+function Invoke-Mtk([string[]]$commands, [string]$cwd, [string]$logName) {
+    if (-not (Test-Path $VenvPy)) { Fail 'mtkclient не установлен. Сначала запустите scripts\prepare.ps1' }
+    foreach ($c in $commands) { if ($c -match ';') { Fail "в команде не должно быть ';': $c" } }
+    $joined = ($commands -join ';')
+    $log = Join-Path $Work "$logName.log"
+    Show-BromHint
     Push-Location $cwd
     try {
         & $VenvPy (Join-Path $MtkDir 'mtk.py') multi $joined 2>&1 | Tee-Object -FilePath $log
     } finally { Pop-Location }
     $text = Get-Content $log -Raw -Encoding UTF8
-    if ($text -match '(?im)^.*(Failed to|Error: Couldn|Traceback|doesn''t exist|You need to give).*$') {
+    if ($text -match $MtkErrorPattern) {
         Fail "mtkclient сообщил об ошибке: $($Matches[0].Trim())`nПолный журнал: $log"
     }
     return $text
+}
+
+# Ручной режим: одна команда = одно подключение (как при восстановлении).
+# При ошибке можно повторить шаг, пропустить его или прервать прошивку.
+function Invoke-MtkOne([string]$command, [string]$title, [string]$cwd, [string]$logName) {
+    if (-not (Test-Path $VenvPy)) { Fail 'mtkclient не установлен. Сначала запустите scripts\prepare.ps1' }
+    $log = Join-Path $Work "$logName.log"
+    while ($true) {
+        Say ''
+        Say "  $title" Cyan
+        Say "  команда: mtk $command"
+        Show-BromHint
+        Read-Host '  Нажмите Enter, затем подключите аппарат в BROM' | Out-Null
+        $out = $null
+        Push-Location $cwd
+        try {
+            # Tee-Object -Variable: вывод виден на экране и сохраняется только для ЭТОЙ попытки
+            & $VenvPy (Join-Path $MtkDir 'mtk.py') @($command.Split(' ')) 2>&1 | Tee-Object -Variable out
+        } finally { Pop-Location }
+        $text = ($out | Out-String)
+        Add-Content $log "==> $title`n$text" -Encoding UTF8
+        if ($text -notmatch $MtkErrorPattern) { Say '  шаг выполнен' Green; return }
+        Say "  ОШИБКА: $($Matches[0].Trim())" Red
+        $a = Read-Host '  [п] повторить шаг, [с] пропустить, [в] выйти'
+        if ($a -match '^(с|s)') { Say '  шаг пропущен' Yellow; return }
+        if ($a -match '^(в|q|e)') { Fail "прошивка прервана на шаге: $title" }
+    }
+}
+
+# Выполняет список шагов @{title; cmd} в выбранном режиме.
+function Invoke-MtkSteps($steps, [string]$cwd, [string]$logName, [string]$mode, [string[]]$autoTail = @()) {
+    if ($mode -eq 'Manual') {
+        $log = Join-Path $Work "$logName.log"
+        Set-Content $log '' -Encoding UTF8
+        $n = 0
+        foreach ($s in $steps) {
+            $n++
+            Invoke-MtkOne $s.cmd ("Шаг $n из $($steps.Count): $($s.title)") $cwd $logName
+        }
+        return
+    }
+    $cmds = @($steps | ForEach-Object { $_.cmd }) + $autoTail
+    Invoke-Mtk $cmds $cwd $logName | Out-Null
+}
+
+# Сохраняет шаги в виде команд PowerShell того же формата, что при восстановлении,
+# чтобы их можно было выполнить полностью вручную, по одной.
+function Write-ManualCommands($steps, [string]$cwd, [string]$path, [string]$header) {
+    $py = $VenvPy; $mtk = Join-Path $MtkDir 'mtk.py'
+    $lines = @(
+        "# $header",
+        '# Каждая команда — отдельный вход в BROM: выньте батарею, зажмите функциональную клавишу, подключите USB.',
+        '# Выполняйте по одной, дожидаясь окончания предыдущей.',
+        '',
+        "cd `"$cwd`"; `$py = `"$py`"; `$mtk = `"$mtk`"",
+        ''
+    )
+    $n = 0
+    foreach ($s in $steps) {
+        $n++; $lines += "# $n. $($s.title)"
+        if ($s.pre) { $lines += $s.pre }          # подготовка файлов для этого шага (если нужна)
+        $lines += "& `$py `$mtk $($s.cmd)"; $lines += ''
+    }
+    Set-Content $path $lines -Encoding UTF8
 }
 
 # Размер eMMC из файла .state, который mtkclient пишет в рабочую папку после подключения.

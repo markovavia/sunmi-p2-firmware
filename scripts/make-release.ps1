@@ -11,6 +11,8 @@ param(
     [string]$BlankCache = '',      # по умолчанию source\ton\cache_384.img, если есть
     [string]$BlankUserdata = '',   # по умолчанию source\ton\userdata_ext4.img, если есть
     [string]$DumpName = '',        # уже снятый слепок в work\ (повторная сборка без аппарата)
+    [ValidateSet('Auto', 'Manual')]
+    [string]$Mode = 'Auto',        # Auto — один вход в BROM; Manual — по шагам
     [switch]$Upload
 )
 
@@ -28,11 +30,13 @@ if (-not $DumpName) {
     $dump = Join-Path $Work $DumpName
     New-Item -ItemType Directory -Force -Path $dump | Out-Null
     Step "Снимаю слепок рабочего аппарата в work\$DumpName (займёт 10–15 минут)"
-    Invoke-Mtk @(
-        'rl parts --skip userdata,cache',
-        'ro 0x0 0x8000 pgpt.bin',
-        'ro 0x0 0x40000 preloader.bin --parttype boot1'
-    ) $dump 'dump' | Out-Null
+    $steps = @(
+        @{ title = 'Все разделы, кроме userdata и cache (10–15 минут)'; cmd = 'rl parts --skip userdata,cache' },
+        @{ title = 'Таблица разделов';                                 cmd = 'ro 0x0 0x8000 pgpt.bin' },
+        @{ title = 'Preloader (boot1)';                                cmd = 'ro 0x0 0x40000 preloader.bin --parttype boot1' }
+    )
+    Write-ManualCommands $steps $dump (Join-Path $Work 'manual-dump-commands.txt') 'Слепок эталонного Sunmi P2 — те же шаги, что делает make-release.ps1 -Mode Manual'
+    Invoke-MtkSteps $steps $dump 'dump' $Mode
 } else {
     $dump = Join-Path $Work $DumpName
 }

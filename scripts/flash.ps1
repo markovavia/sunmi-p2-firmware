@@ -2,6 +2,8 @@
 # Личные разделы (серийник, IMEI, калибровка) берутся ТОЛЬКО из вашей резервной копии (scripts\backup.ps1).
 
 param(
+    [ValidateSet('Auto', 'Manual')]
+    [string]$Mode = 'Auto',        # Auto — всё за один вход в BROM; Manual — по шагам, каждый шаг отдельным входом
     [string]$BackupName = '',      # папка в backups\, по умолчанию — последняя
     [switch]$WritePreloader,       # записать preloader из релиза (только для «мёртвого» аппарата без preloader)
     [switch]$NoUnlock              # не разблокировать загрузчик (seccfg)
@@ -71,24 +73,49 @@ foreach ($p in $Config.partitions.personal) {
 }
 Say "  вернём на место: $($restore -join ', ')"
 
-# ---------- 5. Команды прошивки ----------
-$gen  = @($m.generic | Where-Object { $_ -ne 'boot' })
-$cmds = @()
-$cmds += 'wo 0x0 0x8000 pgpt.bin'
-$cmds += ('wo 0x{0:X} 0x{1:X} sgpt.bin' -f [int64]$m.sgpt_offset, [int64]$m.sgpt_length)
-$cmds += ('w {0} {1}' -f ($gen -join ','), (($gen | ForEach-Object { "$_.bin" }) -join ','))
-$cmds += 'w boot boot_pc.bin'
-$cmds += ('w {0} {1}' -f ($m.blank -join ','), (($m.blank | ForEach-Object { "$_.img" }) -join ','))
-if ($restore.Count) { $cmds += ('w {0} {1}' -f ($restore -join ','), (($restore | ForEach-Object { "my_$_.bin" }) -join ',')) }
+# ---------- 5. Шаги прошивки ----------
+# Порядок повторяет тот, что сработал при восстановлении терминала.
+function Files([string[]]$names, [string]$ext = '.bin', [string]$prefix = '') { ($names | ForEach-Object { "$prefix$_$ext" }) -join ',' }
+$gen = @($m.generic)
+$groups = @(
+    @{ title = 'Загрузчик и служебные прошивки';      names = @('lk', 'lk2', 'logo', 'loader_ext1', 'loader_ext2', 'boot_para', 'spmfw', 'mcupmfw', 'gz1', 'gz2') },
+    @{ title = 'ATF (tee) и модем';                    names = @('tee1', 'tee2', 'md1img', 'md1dsp') },
+    @{ title = 'Recovery';                             names = @('recovery') },
+    @{ title = 'Система (system пишется 5–10 минут)'; names = @('system', 'sunmi', 'metadata') }
+)
+$steps = @()
+$steps += @{ title = 'Таблица разделов (основная)';  cmd = 'wo 0x0 0x8000 pgpt.bin' }
+$steps += @{ title = 'Таблица разделов (резервная)'; cmd = ('wo 0x{0:X} 0x{1:X} sgpt.bin' -f [int64]$m.sgpt_offset, [int64]$m.sgpt_length) }
+$used = @('boot')
+foreach ($g in $groups) {
+    $n = @($g.names | Where-Object { $gen -contains $_ })
+    if ($n.Count) { $steps += @{ title = $g.title; cmd = "w $($n -join ',') $(Files $n)" }; $used += $n }
+}
+$rest = @($gen | Where-Object { $used -notcontains $_ })
+if ($rest.Count) { $steps += @{ title = 'Прочие разделы'; cmd = "w $($rest -join ',') $(Files $rest)" } }
+$steps += @{ title = 'Ядро с root и ADB-ключом этого компьютера'; cmd = 'w boot boot_pc.bin' }
+$steps += @{ title = 'Пустые cache и userdata (userdata 3,7 ГБ — несколько минут)'; cmd = "w $($m.blank -join ',') $(Files $m.blank '.img')" }
+if ($restore.Count) {
+    $pre = @('# файлы из вашей резервной копии (скрипт копирует их сам; при ручном запуске — эти строки):')
+    $pre += @($restore | ForEach-Object { "Copy-Item `"$(Join-Path $bdir "parts\$_.bin")`" my_$_.bin" })
+    $steps += @{ title = 'Ваши личные разделы из резервной копии (серийник, IMEI, калибровка)'; cmd = "w $($restore -join ',') $(Files $restore '.bin' 'my_')"; pre = $pre }
+}
 $erase = @($Config.partitions.erase | Where-Object { $newNames -contains $_ })
-if ($erase.Count) { $cmds += "e $($erase -join ',')" }
-if ($Config.partitions.unlock_seccfg -and -not $NoUnlock) { $cmds += 'da seccfg unlock' }
-$cmds += 'reset'
+if ($erase.Count) { $steps += @{ title = "Стереть служебные: $($erase -join ', ')"; cmd = "e $($erase -join ',')" } }
+if ($Config.partitions.unlock_seccfg -and -not $NoUnlock) { $steps += @{ title = 'Разблокировка загрузчика под этот аппарат'; cmd = 'da seccfg unlock' } }
+
+$manualFile = Join-Path $Work 'manual-flash-commands.txt'
+Write-ManualCommands $steps $Images $manualFile 'Ручная прошивка Sunmi P2 — те же шаги, что делает flash.ps1 -Mode Manual'
 
 Say ''
-Say 'Будет выполнено за одно подключение:' Cyan
-$cmds | ForEach-Object { Say "  $_" }
+if ($Mode -eq 'Manual') {
+    Say "Ручной режим: $($steps.Count) шагов, каждый — отдельный вход в BROM:" Cyan
+} else {
+    Say 'Автоматический режим: всё за одно подключение в BROM:' Cyan
+}
+$k = 0; $steps | ForEach-Object { $k++; Say ("  {0,2}. {1}" -f $k, $_.title); Say "      mtk $($_.cmd)" DarkGray }
 Say ''
+Say "Те же команды для полностью ручного запуска сохранены в: $manualFile" DarkGray
 Say 'Все данные на аппарате (приложения, настройки, файлы) будут стёрты.' Yellow
 if (-not (Confirm-Yes 'Прошиваем?')) {
     Remove-Item (Join-Path $Images 'my_*.bin') -Force -ErrorAction SilentlyContinue
@@ -99,16 +126,12 @@ if (-not (Confirm-Yes 'Прошиваем?')) {
 if ($WritePreloader) {
     Step 'Записываю preloader (отдельное подключение)'
     $pl = Join-Path $Images 'preloader.bin'
-    Push-Location $Images
-    try {
-        & $VenvPy (Join-Path $MtkDir 'mtk.py') wo 0x0 ('0x{0:X}' -f (Get-Item $pl).Length) preloader.bin --parttype boot1 --preloader preloader.bin
-        if ($LASTEXITCODE -ne 0) { Fail 'не удалось записать preloader' }
-    } finally { Pop-Location }
+    Invoke-MtkOne ('wo 0x0 0x{0:X} preloader.bin --parttype boot1 --preloader preloader.bin' -f (Get-Item $pl).Length) 'Preloader' $Images 'preloader'
 }
 
 # ---------- 7. Прошивка ----------
-Step 'Прошиваю (system пишется 5–10 минут, не отключайте кабель)'
-Invoke-Mtk $cmds $Images 'flash' | Out-Null
+Step 'Прошиваю'
+Invoke-MtkSteps $steps $Images 'flash' $Mode @('reset')
 Remove-Item (Join-Path $Images 'my_*.bin') -Force -ErrorAction SilentlyContinue
 
 Say ''

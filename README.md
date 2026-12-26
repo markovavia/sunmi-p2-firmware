@@ -45,6 +45,30 @@ Python, драйвер UsbDk, mtkclient и adb скрипт поставит с�
 
 После каждого подключения в BROM аппарат отключается — для следующего шага войдите в BROM заново.
 
+### Автоматический и ручной режим
+
+В начале `flash.cmd` спросит режим:
+
+| | Автоматический | Ручной |
+|---|---|---|
+| Входов в BROM | 2: резервная копия и прошивка | по одному на каждую команду: 3 на копию, ~11 на прошивку |
+| Как идёт | все команды за одно подключение | по шагам, как при восстановлении: таблица разделов → загрузчик → tee и модем → recovery → система → ядро → пустые данные → ваши личные разделы → стирание служебных → разблокировка |
+| Если шаг не прошёл | запустить прошивку заново | повторить именно этот шаг, пропустить его или выйти |
+
+Режим можно задать сразу: `flash.cmd -Mode Auto` или `flash.cmd -Mode Manual`.
+
+В обоих режимах скрипт сохраняет те же команды в виде готового списка — их можно выполнить полностью вручную, по одной
+(каждая — отдельный вход в BROM):
+
+- `work\manual-backup-commands.txt` — резервная копия;
+- `work\manual-flash-commands.txt` — прошивка (появляется после скачивания образов).
+
+Формат команд такой же, каким восстанавливали терминал:
+
+```bash
+& $py $mtk w tee1,tee2,md1img,md1dsp tee1.bin,tee2.bin,md1img.bin,md1dsp.bin
+```
+
 ## Личные данные и резервная копия
 
 В разделах `proinfo`, `nvram`, `nvdata`, `nvcfg`, `protect1/2`, `sec1`, `seccfg` лежат **серийный номер, IMEI
@@ -63,13 +87,13 @@ Python, драйвер UsbDk, mtkclient и adb скрипт поставит с�
 Аппарат с MediaTek почти невозможно окончательно «убить»: режим BROM зашит в процессор и работает всегда.
 Частые ситуации и решения — в [docs/troubleshooting.md](docs/troubleshooting.md).
 
-Отдельные шаги можно запускать вручную:
+Отдельные шаги можно запускать вручную (параметр `-Mode Manual` — по шагам):
 
 ```bash
-powershell -ExecutionPolicy Bypass -File scripts\backup.ps1
+powershell -ExecutionPolicy Bypass -File scripts\backup.ps1 -Mode Manual
 ```
 ```bash
-powershell -ExecutionPolicy Bypass -File scripts\flash.ps1
+powershell -ExecutionPolicy Bypass -File scripts\flash.ps1 -Mode Manual
 ```
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
