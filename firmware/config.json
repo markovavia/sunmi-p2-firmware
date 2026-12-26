@@ -1,0 +1,57 @@
+{
+  "device": {
+    "model": "Sunmi P2 (T6900)",
+    "soc": "MediaTek MT6739",
+    "hwcode": "0x699",
+    "android": "7.1.1, сборка B1691 (P2-EU)",
+    "emmc_bytes": 7818182656
+  },
+
+  "release": {
+    "repo": "markovavia/sunmi-p2-firmware",
+    "tag": "v1.0",
+    "manifest": "manifest.json"
+  },
+
+  "partitions": {
+    "_comment": "generic — общие образы, шьются из релиза; blank — пустые ext4 из релиза; erase — стираются; personal — привязаны к аппарату: никогда не берутся из релиза, сохраняются в backups\\ и возвращаются на место после записи таблицы разделов; unlock — seccfg пересоздаётся командой mtkclient под ваш аппарат.",
+    "generic":  ["boot_para", "md1img", "md1dsp", "spmfw", "mcupmfw", "gz1", "gz2",
+                 "lk", "lk2", "loader_ext1", "loader_ext2", "logo", "tee1", "tee2",
+                 "boot", "recovery", "sunmi", "metadata", "system"],
+    "blank":    ["cache", "userdata"],
+    "erase":    ["para", "expdb", "frp"],
+    "personal": ["proinfo", "nvram", "nvdata", "nvcfg", "protect1", "protect2",
+                 "seccfg", "sec1", "flashinfo", "persist", "otp", "efuse"],
+    "unlock_seccfg": true
+  },
+
+  "tools": {
+    "mtkclient": { "url": "https://github.com/bkerler/mtkclient/archive/refs/tags/v2.1.4.1.zip",
+                   "sha256": "2971f4074e99667af72d90f4ae53633fc1aa93179bd185e387689449f237cd7a",
+                   "folder": "mtkclient-2.1.4.1",
+                   "pip": ["pyusb==1.3.1", "pycryptodome==4.8.0", "pycryptodomex==3.24.2", "colorama==0.4.6", "pyserial==3.5"] },
+    "usbdk":     { "url": "https://github.com/daynix/UsbDk/releases/download/v1.00-22/UsbDk_1.0.22_x64.msi",
+                   "sha256": "91f6f695e1e13c656024e6d3b55620bf08d8835ef05ee0496935ba6bb62466a5" },
+    "platform_tools": { "url": "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" }
+  },
+
+  "apps": [
+    { "name": "Magisk 30.7 (приложение root; ядро уже с Magisk)", "package": "com.topjohnwu.magisk",
+      "url": "https://github.com/topjohnwu/Magisk/releases/download/v30.7/Magisk-v30.7.apk",
+      "sha256": "e0d32d2123532860f97123d927b1bb86c4e08e6fd8a48bfc6b5bee0afae9ebd5" },
+    { "name": "Aurora Store (установка любых приложений)", "package": "com.aurora.store",
+      "url": "https://f-droid.org/repo/com.aurora.store_76.apk",
+      "sha256": "fd9c75d90d0f4a7c132b9b4a5a2cf1992a45e03b8d8ff988b7dcfbc0db2c4d11" }
+  ],
+
+  "_disable_comment": "Все родные приложения Sunmi остаются на месте. Эти два только выключаются (pm disable-user), включить обратно: adb shell pm enable <пакет>.",
+  "disable_packages": [
+    { "package": "com.sunmi.toolbox", "why": "блокировка приложений: ставит пароль на Настройки" },
+    { "package": "com.sunmi.ota",     "why": "обновление системы: может затереть разблокированную прошивку" }
+  ],
+
+  "_settings_comment": "Настройки Android, которые меняются после прошивки (adb shell settings put ...).",
+  "settings": [
+    { "ns": "secure", "key": "install_non_market_apps", "value": "1", "why": "установка приложений из неизвестных источников" }
+  ]
+}
